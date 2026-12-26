@@ -180,6 +180,14 @@ def save_patients(
             for future in as_completed(future_to_idx):
                 i = future_to_idx[future]
                 emgs, gestures, fmas = future.result()
+
+                print(f"Patient {i}: ")
+                unique, counts = np.unique(gestures, return_counts=True)
+                gesture_freq = dict(zip(unique, counts))
+                for key, value in gesture_freq.items():
+                    print(f"\t{key}: {value} trials")
+                print(f"\tTotal: {counts.sum()} trials")
+
                 with h5py.File(output_dir / f"patient_{i}.h5", "w") as f:
                     f.create_dataset(
                         "emgs",
