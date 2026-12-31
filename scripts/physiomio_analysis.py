@@ -6,6 +6,8 @@ from dataclasses import dataclass
 import h5py
 import numpy as np
 from numpy.typing import NDArray
+from rich.console import Console
+from rich.table import Table
 from scipy.stats import pearsonr, spearmanr
 from tqdm import tqdm
 
@@ -67,39 +69,64 @@ def main():
     trials = load_trials(pathlib.Path(args.data_dir))
 
     healthy_active_mask = (trials.arm_type == 0) & (trials.gestures != 0)
-    right_mask = healthy_active_mask & (trials.arm_side == 0)
+    right_mask = healthy_active_mask & (trials.arm_side == 1)
+    left_mask = healthy_active_mask & (trials.arm_side != 1)
 
     right_arm_rms = trials.rms[right_mask]
     right_arm_gestures = trials.gestures[right_mask]
-    left_arm_rms = trials.rms[~right_mask]
-    left_arm_gestures = trials.gestures[~right_mask]
+    left_arm_rms = trials.rms[left_mask]
+    left_arm_gestures = trials.gestures[left_mask]
 
     common_gestures = np.intersect1d(
         np.unique(left_arm_gestures), np.unique(right_arm_gestures)
     )
 
     perm = np.arange(64).reshape(4, 16)[:, ::-1].ravel()
-    flipped_left_arm_rms = left_arm_rms[:, perm]
 
-    print("=== Channel-Wise RMS vs Gesture Correlation ===")
+    table = Table(title="Left vs right healthy-arm log RMS across 64 channels")
+    table.add_column("Gesture", justify="right")
+    for group in ("Stored", "Flipped"):
+        for stat in ("r", "p", "rho"):
+            table.add_column(f"{group}\n{stat}", justify="right")
+    table.add_column("Higher r")
+
+    rows = []
     for g in common_gestures:
-        l_pat = np.log(left_arm_rms[left_arm_gestures == g].mean(axis=0))
-        f_l_pat = np.log(flipped_left_arm_rms[left_arm_gestures == g].mean(axis=0))
-        r_pat = np.log(right_arm_rms[right_arm_gestures == g].mean(axis=0))
+        left = np.log(left_arm_rms[left_arm_gestures == g].mean(axis=0))
+        right = np.log(right_arm_rms[right_arm_gestures == g].mean(axis=0))
 
-        r_p, p_p = pearsonr(l_pat, r_pat)
-        r_s, p_s = spearmanr(l_pat, r_pat)
+        values = []
+        for l_map in (left, left[perm]):
+            r, p = pearsonr(l_map, right)
+            rho, _ = spearmanr(l_map, right)
+            values += [r, p, rho]
+        rows.append(values)
 
-        print(
-            f"Gesture {g} (Original channel order): Pearson r={r_p:.3f} (p={p_p:.3g}), Spearman rho={r_s:.3f} (p={p_s:.3g})"
+        r_o, p_o, rho_o, r_f, p_f, rho_f = values
+        table.add_row(
+            str(g),
+            f"{r_o:.3f}",
+            f"{p_o:.1e}",
+            f"{rho_o:.3f}",
+            f"{r_f:.3f}",
+            f"{p_f:.1e}",
+            f"{rho_f:.3f}",
+            "flipped" if r_f > r_o else "stored",
         )
 
-        r_p, p_p = pearsonr(f_l_pat, r_pat)
-        r_s, p_s = spearmanr(f_l_pat, r_pat)
-
-        print(
-            f"Gesture {g} (left-arm re-ordered to match right-arm): Pearson r={r_p:.3f} (p={p_p:.3g}), Spearman rho={r_s:.3f} (p={p_s:.3g})"
-        )
+    r_o, _, rho_o, r_f, _, rho_f = np.mean(rows, axis=0)
+    table.add_section()
+    table.add_row(
+        "Mean",
+        f"{r_o:.3f}",
+        "-",
+        f"{rho_o:.3f}",
+        f"{r_f:.3f}",
+        "-",
+        f"{rho_f:.3f}",
+        "flipped" if r_f > r_o else "stored",
+    )
+    Console().print(table)
 
 
 if __name__ == "__main__":
