@@ -30,7 +30,6 @@ class Trials:
     rms: NDArray[np.float32]  # (N, 64)
     gestures: NDArray[np.int64]  # (N,)
     fmas: NDArray[np.float32]
-    session_id: NDArray[np.int64]
     arm_type: NDArray[np.int8]
     arm_side: NDArray[np.int8]
 
@@ -50,16 +49,16 @@ def load_trials(data_dir: pathlib.Path) -> Trials:
             all_rms.append(np.sqrt(np.mean(emgs**2, axis=-1)))  # pyright: ignore[reportOperatorIssue]
             all_gestures.append(f["gestures"][:])
             all_fmas.append(f["fmas"][:])
-            all_arm_types.append(f["arm_type"])
-            all_arm_sides.append(f["arm_side"])
+            all_arm_types.append(f["arm_type"][:])
+            all_arm_sides.append(f["arm_side"][:])
 
     return Trials(
         emgs=np.concatenate(all_emgs, axis=0),
         rms=np.concatenate(all_rms, axis=0),
         gestures=np.concatenate(all_gestures, axis=0),
         fmas=np.concatenate(all_fmas, axis=0),
-        arm_types=np.concatenate(all_arm_types, axis=0),
-        arm_sides=np.concatenate(all_arm_sides, axis=0),
+        arm_type=np.concatenate(all_arm_types, axis=0),
+        arm_side=np.concatenate(all_arm_sides, axis=0),
     )
 
 
@@ -67,25 +66,20 @@ def main():
     args = parse_args()
     trials = load_trials(pathlib.Path(args.data_dir))
 
-    healthy_mask = trials.arm_type == 0
-    active_gesture_mask = trials.gestures != 0
-    right_arm_mask = trials.arm_side == 0
+    healthy_active_mask = (trials.arm_type == 0) & (trials.gestures != 0)
+    right_mask = healthy_active_mask & (trials.arm_side == 0)
 
-    right_arm_rms = trials.rms[healthy_mask][active_gesture_mask][right_arm_mask]
-    right_arm_gestures = trials.gestures[healthy_mask][active_gesture_mask][
-        right_arm_mask
-    ]
-    left_arm_rms = trials.rms[healthy_mask][active_gesture_mask][~right_arm_mask]
-    left_arm_gestures = trials.gestures[healthy_mask][active_gesture_mask][
-        ~right_arm_mask
-    ]
+    right_arm_rms = trials.rms[right_mask]
+    right_arm_gestures = trials.gestures[right_mask]
+    left_arm_rms = trials.rms[~right_mask]
+    left_arm_gestures = trials.gestures[~right_mask]
 
     common_gestures = np.intersect1d(
         np.unique(left_arm_gestures), np.unique(right_arm_gestures)
     )
 
     perm = np.arange(64).reshape(4, 16)[:, ::-1].ravel()
-    flipped_left_arm_rms = left_arm_rms[perm]
+    flipped_left_arm_rms = left_arm_rms[:, perm]
 
     print("=== Channel-Wise RMS vs Gesture Correlation ===")
     for g in common_gestures:
